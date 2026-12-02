@@ -63,3 +63,20 @@ func TestCheckPacketConnPort(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckPacketConnWithoutAllocatedPort(t *testing.T) {
+	for _, port := range []uint16{0, 52123} {
+		d := &Detector{}
+		metadata := &C.Metadata{SrcIP: netip.IPv6Loopback(), SrcPort: port}
+		if err := d.CheckPacketConnPort(metadata, 0); err != nil {
+			t.Fatalf("unregistered source port %d: %v", port, err)
+		}
+		d.packetConnMap.Store(port, struct{}{})
+		if err := d.CheckPacketConnPort(metadata, 0); !errors.Is(err, ErrReject) {
+			t.Errorf("registered source port %d: got %v, want ErrReject", port, err)
+		}
+		if err := d.CheckPacketConn(metadata); !errors.Is(err, ErrReject) {
+			t.Errorf("CheckPacketConn for registered source port %d: got %v, want ErrReject", port, err)
+		}
+	}
+}
