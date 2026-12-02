@@ -87,48 +87,37 @@ func (l *Detector) CheckConn(metadata *C.Metadata) error {
 	return nil
 }
 
+// CheckPacketConn checks the source against previously registered UDP sockets.
 func (l *Detector) CheckPacketConn(metadata *C.Metadata) error {
-	port, err := l.localPacketSourcePort(metadata)
-	if err != nil || port == 0 {
-		return err
-	}
-	if _, ok := l.packetConnMap.Load(port); ok {
-		return fmt.Errorf("%w to: %s", ErrReject, metadata.RemoteAddress())
-	}
-	return nil
+	return l.CheckPacketConnPort(metadata, 0)
 }
 
-// CheckPacketConnPort rejects a newly allocated socket that could receive its
-// own TUN write-back after the original local client releases its source port.
-func (l *Detector) CheckPacketConnPort(metadata *C.Metadata, port uint16) error {
-	if l == nil || port == 0 || port != metadata.SrcPort {
+// CheckPacketConnPort checks a newly allocated UDP port against the local
+// source. With no allocated port (zero), it checks the registered sockets.
+func (l *Detector) CheckPacketConnPort(metadata *C.Metadata, allocatedPort uint16) error {
+	if l == nil {
 		return nil
 	}
-	sourcePort, err := l.localPacketSourcePort(metadata)
+	source := metadata.SourceAddrPort()
+	if !source.IsValid() {
+		return nil
+	}
+	if allocatedPort != 0 && allocatedPort != source.Port() {
+		return nil
+	}
+
+	isLocalIP, err := iface.IsLocalIp(source.Addr())
 	if err != nil {
 		return err
 	}
-	if sourcePort != 0 {
-		return fmt.Errorf("%w to: %s", ErrReject, metadata.RemoteAddress())
-	}
-	return nil
-}
-
-func (l *Detector) localPacketSourcePort(metadata *C.Metadata) (uint16, error) {
-	if l == nil {
-		return 0, nil
-	}
-	connAddr := metadata.SourceAddrPort()
-	if !connAddr.IsValid() || connAddr.Port() == 0 {
-		return 0, nil
+	if !isLocalIP && !source.Addr().IsLoopback() {
+		return nil
 	}
 
-	isLocalIp, err := iface.IsLocalIp(connAddr.Addr())
-	if err != nil {
-		return 0, err
+	if allocatedPort == 0 {
+		if _, registered := l.packetConnMap.Load(source.Port()); !registered {
+			return nil
+		}
 	}
-	if !isLocalIp && !connAddr.Addr().IsLoopback() {
-		return 0, nil
-	}
-	return connAddr.Port(), nil
+	return fmt.Errorf("%w to: %s", ErrReject, metadata.RemoteAddress())
 }
